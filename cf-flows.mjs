@@ -8,6 +8,7 @@
  5. عجز انحمّل على موظف (110205) = «سلف/ذمم موظفين» وبيتوضح «عجز وردية … — على فلان».
  6. 210406 = «جاري العيادات (صادر)». 110107 (فكّة الفروع) = تحويل داخلي مش مصروف.
  7. «أخرى نقدية» بقائمة منسدلة حسب الحساب بأودو، والمصاريف (62/63) مقسومة على الفروع — من شهر 11 وطالع.
+ 9. مستحقات الموظفين (110205): العمولة ببند العمولات، والمزاولة (عماد، لينا…) ببند «رسوم مزاولة المهنة»، والباقي رواتب (cf-build: staff_due.lic). وأي صرف من 110205 بيانه «مزاولة» = مزاولة.
  8. قائمة القيود تحت كل بند: البيان بس (بلا رقم قيد/طرف/«كاش فرع»/تاريخ — هدول بالتلميح)، وأي رقم تحت الدينار ما بينعرض.
 ================================================================================ */
 const pn_=p=>Array.isArray(p)?String(p[1]):'';
@@ -122,6 +123,7 @@ async function flowsFor(rpc,uid,DB,KEY,accCode,tag,dateFrom,detCat,detMonth){
   // 27/11 باسم: «أخرى نقدية» بقائمة منسدلة — كل بند حسب حسابه بأودو عشان نفهم شو هو
   // 27/11 باسم: توزيع المصاريف (62/63) على الفروع من نص القيد — للقائمة المنسدلة تحت كل بند (شهر 11 وطالع)
   const brBag={}; const brLbl=t=>{t=String(t||'');if(/ناعور/.test(t))return 'ناعور';if(/صافوط/.test(t))return 'صافوط';if(/جمرك/.test(t))return 'الجمرك';if(/دابوق/.test(t))return 'دابوق';if(/مستودع/.test(t))return 'المستودع';return 'بدون تحديد فرع';};
+  const licBag={}; // 27/11 باسم: المزاولة لكل شخص (براءة، لينا، عماد)
   const addBr=(n,b,m,v)=>{if(m<0)return;const o=(brBag[n]=brBag[n]||{});(o[b]=o[b]||Array(12).fill(0))[m]+=v;};
   // 27/11 باسم: قائمة منسدلة ثانية (لفل واحد) — قيود الشهر الحي لكل بند وحدة وحدة
   const entBag={}; const addEnt=(n,m,l,v)=>{if(m<0||m!==detMonth||NOENT.has(n))return;const a=(entBag[n]=entBag[n]||[]);if(a.length>=200)return;const lb=entLbl(l,sesOf[Array.isArray(l.move_id)?l.move_id[0]:0]);a.push([String(l.date||'').slice(0,10),Array.isArray(l.move_id)?String(l.move_id[1]):'',lb,rr(v)]);};
@@ -141,9 +143,9 @@ async function flowsFor(rpc,uid,DB,KEY,accCode,tag,dateFrom,detCat,detMonth){
       const dir=outl.filter(l=>DIRECT.has(catOut(tag,ac_(l.account_id),pn_(l.partner_id),_mo(l))));
       const reg=outl.filter(l=>!DIRECT.has(catOut(tag,ac_(l.account_id),pn_(l.partner_id),_mo(l))));
       let dsum=0;
-      for(const l of dir){const nm=catOut(tag,ac_(l.account_id),pn_(l.partner_id),_mo(l));add(OUT,nm,mm,l.debit);addEnt(nm,mm,l,l.debit);dsum+=l.debit;if(nm==='أخرى نقدية')add(othBag,othLbl(l),mm,l.debit);if(/^6[23]/.test(ac_(l.account_id)))addBr(nm,brLbl(_mo(l)),mm,l.debit);if(detCat&&nm===detCat&&mm===detMonth){const _pp=pn_(l.partner_id)||'غير محدد';detBag[_pp]=(detBag[_pp]||0)+l.debit;}}
+      for(const l of dir){const nm=catOut(tag,ac_(l.account_id),pn_(l.partner_id),_mo(l));add(OUT,nm,mm,l.debit);addEnt(nm,mm,l,l.debit);if(nm==='رسوم مزاولة المهنة')add(licBag,pn_(l.partner_id)||'غير محدد',mm,l.debit);dsum+=l.debit;if(nm==='أخرى نقدية')add(othBag,othLbl(l),mm,l.debit);if(/^6[23]/.test(ac_(l.account_id)))addBr(nm,brLbl(_mo(l)),mm,l.debit);if(detCat&&nm===detCat&&mm===detMonth){const _pp=pn_(l.partner_id)||'غير محدد';detBag[_pp]=(detBag[_pp]||0)+l.debit;}}
       const regdt=reg.reduce((s,l)=>s+l.debit,0),corest=co-dsum;
-      if(corest>0.001&&regdt>0.001)for(const l of reg){const nm=catOut(tag,ac_(l.account_id),pn_(l.partner_id),_mo(l));const _av=corest*(l.debit/regdt);add(OUT,nm,mm,_av);addEnt(nm,mm,l,_av);if(nm==='أخرى نقدية')add(othBag,othLbl(l),mm,_av);if(/^6[23]/.test(ac_(l.account_id)))addBr(nm,brLbl(_mo(l)),mm,_av);if(detCat&&nm===detCat&&mm===detMonth){const _pp=pn_(l.partner_id)||'غير محدد';detBag[_pp]=(detBag[_pp]||0)+_av;}}
+      if(corest>0.001&&regdt>0.001)for(const l of reg){const nm=catOut(tag,ac_(l.account_id),pn_(l.partner_id),_mo(l));const _av=corest*(l.debit/regdt);add(OUT,nm,mm,_av);addEnt(nm,mm,l,_av);if(nm==='رسوم مزاولة المهنة')add(licBag,pn_(l.partner_id)||'غير محدد',mm,_av);if(nm==='أخرى نقدية')add(othBag,othLbl(l),mm,_av);if(/^6[23]/.test(ac_(l.account_id)))addBr(nm,brLbl(_mo(l)),mm,_av);if(detCat&&nm===detCat&&mm===detMonth){const _pp=pn_(l.partner_id)||'غير محدد';detBag[_pp]=(detBag[_pp]||0)+_av;}}
     }
     // 27/11 باسم: رجوع كاش من فروقات الصندوق (تصحيح عجز) بيقلّل سطر «فروقات الصندوق» بدل ما ينحسب متحصّل
     if(ci>0.001&&ct>0.001)for(const l of oth){if(!(l.credit>0))continue;const _c=ac_(l.account_id);const _v=ci*(l.credit/ct);if(_c==='640004'||_c==='640005'){add(OUT,'فروقات الصندوق',mm,-_v);addEnt('فروقات الصندوق',mm,l,-_v);continue;}if(_c==='210101')continue; /* 27/11 باسم: المرتجعات مش دخل — بتنخصم من الموردين */const nm=catIn(tag,_c);add(IN,nm,mm,_v);addEnt(nm,mm,l,_v);}
@@ -153,7 +155,7 @@ async function flowsFor(rpc,uid,DB,KEY,accCode,tag,dateFrom,detCat,detMonth){
   const R=o=>{const x={};for(const k in o)x[k]=o[k].map(rr);return x;};
   const resid=Array(12).fill(0);
   for(let m=0;m<12;m++){let s=0;for(const n in IN)s+=IN[n][m];for(const n in OUT)s-=OUT[n][m];resid[m]=rr(realNet[m]-s);}
-  return {IN:R(IN),OUT:R(OUT),realNet:realNet.map(rr),resid,det:detBag,oth:R(othBag),ent:entBag,br:Object.fromEntries(Object.entries(brBag).map(([k,v])=>[k,R(v)]))};
+  return {IN:R(IN),OUT:R(OUT),realNet:realNet.map(rr),resid,det:detBag,oth:R(othBag),lic:R(licBag),ent:entBag,br:Object.fromEntries(Object.entries(brBag).map(([k,v])=>[k,R(v)]))};
 }
 // دمج: خذ التاريخ المجمّد (prev) واستبدل فقط عمود الشهر الحالي (li) بالمحسوب الطازج
 function mergeMonth(prev,fresh,li){
@@ -184,10 +186,10 @@ export async function computeMonthly(rpc,uid,DB,KEY,opts){
     const from=opts.liveStart||'2026-01-01';
     const boxF=await flowsFor(rpc,uid,DB,KEY,'110101','box',from,'الرواتب والأجور',opts.liveIdx);
     const bankF=await flowsFor(rpc,uid,DB,KEY,'110102','bank',from,'الرواتب والأجور',opts.liveIdx);
-    return {box:mergeMonth(opts.prev.box,boxF,opts.liveIdx), bank:mergeMonth(opts.prev.bank,bankF,opts.liveIdx), det:_mdet(boxF.det,bankF.det), oth:_mlive(opts.prev.oth,_madd(boxF.oth,bankF.oth),opts.liveIdx), br:_mbrL(opts.prev.br,_mbr(boxF.br,bankF.br),opts.liveIdx), ent:_ment(boxF.ent,bankF.ent), light:true};
+    return {box:mergeMonth(opts.prev.box,boxF,opts.liveIdx), bank:mergeMonth(opts.prev.bank,bankF,opts.liveIdx), det:_mdet(boxF.det,bankF.det), oth:_mlive(opts.prev.oth,_madd(boxF.oth,bankF.oth),opts.liveIdx), br:_mbrL(opts.prev.br,_mbr(boxF.br,bankF.br),opts.liveIdx), ent:_ment(boxF.ent,bankF.ent), lic:_mlive(opts.prev.lic,_madd(boxF.lic,bankF.lic),opts.liveIdx), light:true};
   }
   const _li=(typeof opts.liveIdx==='number')?opts.liveIdx:-1;
   const box=await flowsFor(rpc,uid,DB,KEY,'110101','box',undefined,'الرواتب والأجور',_li);
   const bank=await flowsFor(rpc,uid,DB,KEY,'110102','bank',undefined,'الرواتب والأجور',_li);
-  return {box,bank,det:_mdet(box.det,bank.det),oth:_madd(box.oth,bank.oth),br:_mbr(box.br,bank.br),ent:_ment(box.ent,bank.ent)};
+  return {box,bank,det:_mdet(box.det,bank.det),oth:_madd(box.oth,bank.oth),br:_mbr(box.br,bank.br),ent:_ment(box.ent,bank.ent),lic:_madd(box.lic,bank.lic)};
 }

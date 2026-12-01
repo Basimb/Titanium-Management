@@ -82,3 +82,17 @@ cf-build v3 ok — balance=30958.712 | open_live=25508.448 | rows=208 | issues=1
 node[2010818]: pthread_create: Resource temporarily unavailable
 cf-build v3 ok — balance=31721.446 | open_live=25508.448 | rows=208 | issues=177 | live_idx=10
 cf-build v3 ok — balance=32912.848 | open_live=25508.448 | rows=208 | issues=177 | live_idx=10
+/usr/bin/timeout: the monitored command dumped core
+cf-build v3 ok — balance=34436.189 | open_live=25804.854 | rows=230 | issues=177 | live_idx=10
+cf-build v3 ok — balance=35454.472 | open_live=25804.854 | rows=231 | issues=177 | live_idx=10
+cf-build v3 ok — balance=36134.345 | open_live=25804.854 | rows=231 | issues=177 | live_idx=10
+cf-build v3 ok — balance=36142.725 | open_live=25804.854 | rows=231 | issues=177 | live_idx=10
+/usr/bin/timeout: the monitored command dumped core
+/usr/bin/timeout: the monitored command dumped core
+/usr/bin/timeout: the monitored command dumped core
+cf-build v3 ok — balance=44414.574 | open_live=25804.854 | rows=233 | issues=177 | live_idx=10
+cf-build v3 ok — balance=46157.274 | open_live=25804.854 | rows=234 | issues=177 | live_idx=10
+cf-build v3 ok — balance=46383.953 | open_live=25804.854 | rows=234 | issues=177 | live_idx=10
+cf-build v3 ok — balance=8535.688 | open_live=8524.165 | rows=189 | issues=227 | live_idx=11
+cf-build v3 ok — balance=9376.632 | open_live=9073.518 | rows=201 | issues=227 | live_idx=11
+cf-build v3 ok — balance=9563.847 | open_live=8873.518 | rows=202 | issues=227 | live_idx=11

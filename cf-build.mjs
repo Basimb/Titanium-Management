@@ -76,6 +76,9 @@ function classify(n){
   if(/رند|عازر عواد|عواد/.test(n)) return ['أخرى (شيكات)','شراء صيدلية دابوق (رند)'];
   return ['موردون أدوية (شيكات)', n];
 }
+// قيود تصحيح على حساب الفيزا انسجلت بشهر متأخر — بتتوزع على شهور الغلط الأصلي (رقم الشهر 0-11)
+// MISC/2026/11/0035 (#521247): رجّع على الفيزا سندي دفع بوابة منجا اللي انسجلوا غلط من الفيزا: PBNK1/2026/00410 (16/04) و00594 (01/06)، 148.203 كل واحد
+const BACKDATE={ 521247:{ from:10, total:296.406, to:{9:296.406} } }; // باسم 27/11: التعديل بينحسب بشهر 10
 const CHQ_SECTIONS=['موردون أدوية (شيكات)','موردون آخرون (شيكات)','إيجارات (شيكات)','مسحوبات باسم (شيكات)','أخرى (شيكات)'];
 
 try {
@@ -95,6 +98,8 @@ try {
     if (mi >= 0) realmov[mi] += bal;
   }
   // 27/11 باسم: مرتجعات الموردين المسجّلة كقبض على البنك/الصندوق ما إلها علاقة بالكاش فلو — بتنشال من الحركة والرصيد (نفس قاعدة cf-flows)
+  // 27/11 باسم: تصحيحات قديمة انسجلت هالشهر بس أصلها شهور سابقة — بتنحسب بشهر الغلط الأصلي مش الشهر الحالي (ما بتنفخ الشهر)
+  for(const mid in BACKDATE){ const b=BACKDATE[mid]; for(const mi in b.to){ realmov[+mi]+=b.to[mi]; } realmov[b.from]-=b.total; }
   if(0) try{ const rf = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',[[['account_id.code','in',['110101','110102']],['parent_state','=','posted'],['debit','>',0],['move_id.line_ids.account_id.code','=','210101'],['move_id.line_ids.account_id.code','not in',['110104','110202','110204','110201','110205']],['move_id.name','=like','PBNK%'],['move_id.line_ids.credit','>',0],['date','>=','2026-01-01'],['date','<=','2026-12-31']], ['debit'], ['account_id','date:month']], { lazy:false }]);
     for(const row of rf){ const code=(String(pname(row.account_id)).match(/^\d+/)||[])[0]; if(!(code in perAcc)) continue; const v=row.debit||0; perAcc[code]-=v; const mi=MONTHS.indexOf(String(row['date:month']||'').split(' ')[0]); if(mi>=0) realmov[mi]-=v; } }catch(e){ console.error('refund-skip — '+String((e&&e.message)||e)); }
   if(0) try{ const pays = await rpc('object','execute_kw',[DB, uid, KEY, 'account.payment','search_read',[[['state','=','posted'],['payment_type','=','inbound'],['partner_type','=','supplier'],['date','>=','2026-01-01'],['date','<=','2026-12-31']], ['move_id']], { limit:2000 }]);
@@ -134,8 +139,9 @@ try {
   let visaAdj = 0;
   // 27/11 باسم: مبيعات البطاقة = يومية البطاقات + تصحيحات «كاش ⇄ فيزا» بس — قيود التسوية اليدوية (يومية عامة) على حساب الفيزا مش مبيعات
   try{ const adjV = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
-    [[['account_id.code','=','110104'],['parent_state','=','posted'],['debit','>',0],['journal_id.type','=','general'],['date','>=',LIVE_START],['date','<=',TODAY]], ['debit'], []], { lazy:false }]);
+    [[['account_id.code','=','110104'],['parent_state','=','posted'],['debit','>',0],['journal_id.type','=','general'],['move_id','not in',Object.keys(BACKDATE).map(Number)],['date','>=',LIVE_START],['date','<=',TODAY]], ['debit'], []], { lazy:false }]);
     visaAdj = (adjV[0]&&adjV[0].debit)||0; cardSales -= visaAdj; }catch(e){ console.error('card-adj — '+String((e&&e.message)||e)); }
+  for(const mid in BACKDATE){ if(BACKDATE[mid].from===LIVE_BASE) cardSales -= BACKDATE[mid].total; } // التصحيحات القديمة مش مبيعات بطاقة هالشهر
   // تحصيل تأمين + متحصلات أخرى (مدين على البنك حسب الطرف) + مصاريف نقدية غير مسمّاة
   const bankIn = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
     [[['account_id.code','=','110102'],['parent_state','=','posted'],['debit','>',0],['partner_id','!=',false],['date','>=',LIVE_START],['date','<=',TODAY]],
@@ -245,10 +251,10 @@ try {
   // 19/11/2026 باسم: البطاقة الفعلية غير المودعة = مبيعات بطاقات الورديات اللي سكّرت بعد آخر قيد تحصيل بنكي على حساب الفيزا (110104)
   let card_real=null; try{
     const lb = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','search_read',
-      [[['account_id.code','=','110104'],['parent_state','=','posted'],['credit','>',0],['move_id.name','=like','BNK01/%']], ['id','date']], { order:'id desc', limit:1 }]);
+      [[['account_id.code','=','110104'],['parent_state','=','posted'],['credit','>',0],['move_id.name','=like','BNK01/%']], ['id','date']], { order:'date desc, id desc', limit:1 }]);
     const lastId = lb.length ? lb[0].id : 0;
     const cs = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
-      [[['account_id.code','=','110104'],['parent_state','=','posted'],['debit','>',0],['id','>',lastId],'|',['move_id.name','=like','PBNK1/%'],['journal_id.type','=','cash']] /* 27/11 باسم: تصحيحات «كاش ⇄ فيزا» (قيود الصندوق على 110104) مبيعات بطاقة حقيقية */, ['debit'], []], { lazy:false }]);
+      [[['account_id.code','=','110104'],['parent_state','=','posted'],['debit','>',0],['date','>=',(lb.length?lb[0].date:'2026-01-01')] /* 30/11/2026 باسم: بالتاريخ مش بالرقم — ترحيل كشف البنك متأخر كان يصفّر البطاقة */,'|',['move_id.name','=like','PBNK1/%'],['journal_id.type','=','cash']] /* 27/11 باسم: تصحيحات «كاش ⇄ فيزا» (قيود الصندوق على 110104) مبيعات بطاقة حقيقية */, ['debit'], []], { lazy:false }]);
     card_real = { amount: r3((cs[0]&&cs[0].debit)||0), n: (cs[0]&&cs[0].__count)||0, last_bank_date: lb.length?lb[0].date:null };
   }catch(_){ card_real=null; }
   let staff_due=[]; try{
@@ -257,9 +263,14 @@ try {
     const sdCom = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
       [[['account_id.code','=','110205'],['parent_state','=','posted'],['partner_id','!=',false],['date','>=','2026-01-01'],'|',['name','ilike','عمول'],['move_id.line_ids.account_id.code','=','610004']], ['debit','credit'], ['partner_id']], { lazy:false }]);
     const comOpen={}; for(const g of sdCom){ if(g.partner_id) comOpen[g.partner_id[0]] = (g.credit||0)-(g.debit||0); }
+    // 27/11 باسم: مستحقات مزاولة المهنة (عماد، لينا…) بتنزل ببند «رسوم مزاولة المهنة» مش الرواتب
+    const sdLic = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
+      [[['account_id.code','=','110205'],['parent_state','=','posted'],['partner_id','!=',false],['date','>=','2026-01-01'],['name','ilike','مزاول']], ['debit','credit'], ['partner_id']], { lazy:false }]);
+    const licOpen={}; for(const g of sdLic){ if(g.partner_id) licOpen[g.partner_id[0]] = (g.credit||0)-(g.debit||0); }
     for(const g of sdAll){ if(!g.partner_id) continue; const due=-(g.balance||0); if(due<0.001) continue;
       const comm=Math.min(due, Math.max(0, comOpen[g.partner_id[0]]||0));
-      staff_due.push({ partner:pname(g.partner_id), due:r3(due), comm:r3(comm), sal:r3(due-comm) }); }
+      const lic=Math.min(due-comm, Math.max(0, licOpen[g.partner_id[0]]||0));
+      staff_due.push({ partner:pname(g.partner_id), due:r3(due), comm:r3(comm), lic:r3(lic), sal:r3(due-comm-lic) }); }
     staff_due.sort((a,b)=>b.due-a.due);
   }catch(_){ staff_due=null; }
   let accrued=[]; try{ const ac = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
@@ -275,7 +286,13 @@ try {
   // 27/11 باسم: «أخرى نقدية» قائمة منسدلة بالبنود اللي ما إلها مكان (حسب الحساب بأودو) — الشهر الحالي بعمود «فعلي»
   if(monthly&&monthly.oth&&Object.keys(monthly.oth).length){ const od=[]; for(const nm in monthly.oth){ const a=Array(NC).fill(0); (monthly.oth[nm]||[]).forEach((v,mi)=>{ if(!v) return; const b=mi; if(b<10||b>LIVE_BASE) return; /* باسم 27/11: بس من شهر 11 وطالع */ a[b===LIVE_BASE?col25(b,'actual'):col25(b)]=r3(v); }); if(a.some(v=>Math.abs(v)>0.0005)) od.push([nm,a]); } od.sort((x,y)=>y[1].reduce((s,v)=>s+v,0)-x[1].reduce((s,v)=>s+v,0)); details['أخرى نقدية']=od; }
   // 27/11 باسم: توزيع كل بند مصروف على الفروع من أودو (شهر 11 وطالع) — الصفحة بتحطه مكان أرقام الملف القديمة لهالشهور
-  if(monthly&&monthly.br){ const mk=[]; for(const cat in monthly.br){ if(cat==='الرواتب والأجور'||cat==='أخرى نقدية'||details[cat]) continue; const rows=[]; for(const lb in monthly.br[cat]){ const a=Array(NC).fill(0); (monthly.br[cat][lb]||[]).forEach((v,mi)=>{ if(!v||mi<10||mi>LIVE_BASE) return; a[mi===LIVE_BASE?col25(mi,'actual'):col25(mi)]=r3(v); }); if(a.some(v=>Math.abs(v)>0.0005)) rows.push([lb,a]); } if(rows.length){ details[cat]=rows; mk.push(cat); } } details.__merge={cats:mk,from:10}; }
+  // 27/11 باسم: قائمة منسدلة للمزاولة — براءة، لينا، عماد بترتيب ثابت (شهر 11 وطالع)؛ مستحقهم اللي ما انصرف بيضيفه staff_due.lic بالصفحة
+  if(monthly&&!monthly.error){ const LIC=monthly.lic||{}; const names=Object.keys(LIC); const used=new Set(); const rows=[];
+    const fill=n=>{ const a=Array(NC).fill(0); (LIC[n]||[]).forEach((v,mi)=>{ if(!v||mi<10||mi>LIVE_BASE) return; a[mi===LIVE_BASE?col25(mi,'actual'):col25(mi)]=r3(v); }); return a; };
+    for(const [lbl,re] of [['براءة يوسف ادم جبران',/براء|baraa/i],['لينا عزام محمد يوسف الداودي',/لينا|الداودي/],['عماد توفيق عبد الفتاح عطيه',/عماد/]]){ const n=names.find(x=>re.test(x)); if(n) used.add(n); rows.push([lbl, n?fill(n):Array(NC).fill(0)]); }
+    for(const n of names){ if(used.has(n)) continue; const a=fill(n); if(a.some(v=>Math.abs(v)>0.0005)) rows.push([n,a]); }
+    details['رسوم مزاولة المهنة']=rows; }
+  if(monthly&&monthly.br){ const mk=details['رسوم مزاولة المهنة']?['رسوم مزاولة المهنة']:[]; for(const cat in monthly.br){ if(cat==='الرواتب والأجور'||cat==='أخرى نقدية'||details[cat]) continue; const rows=[]; for(const lb in monthly.br[cat]){ const a=Array(NC).fill(0); (monthly.br[cat][lb]||[]).forEach((v,mi)=>{ if(!v||mi<10||mi>LIVE_BASE) return; a[mi===LIVE_BASE?col25(mi,'actual'):col25(mi)]=r3(v); }); if(a.some(v=>Math.abs(v)>0.0005)) rows.push([lb,a]); } if(rows.length){ details[cat]=rows; mk.push(cat); } } details.__merge={cats:mk,from:10}; }
   if(monthly&&monthly.det&&Object.keys(monthly.det).length){ const sd=[]; for(const nm in monthly.det){ const a=Array(NC).fill(0); a[col25(0,'actual')]=r3(monthly.det[nm]); sd.push([nm,a]); } sd.sort((x,y)=>y[1].reduce((s,v)=>s+v,0)-x[1].reduce((s,v)=>s+v,0)); if(sd.length) details['الرواتب والأجور']=sd; }
   writeOut({ generated_at: nowISO(), source: 'أودو مباشرة',
     live_idx: LIVE_BASE, live_label: `${AR_MONTH[LM-1]} ${LY}`,

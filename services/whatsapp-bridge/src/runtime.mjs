@@ -365,7 +365,13 @@ export function createBridgeRuntime({ config, store, auth, makeWASocket, waVersi
           if (restarting) return;
           restarting = true;
           reconnectCount += 1;
-          if (reconnectCount > 10) { stop('reconnect_limit_reached'); return; }
+          if (reconnectCount > 10) {
+            // باسم 01/12/2026: بدل ما يوقف للأبد، يرجع يحاول كل ساعة
+            reconnectCount = 0;
+            output.info('Titanium bridge: reconnect limit reached; next try in 1 hour.');
+            reconnectTimer = timers.setTimeout(() => startSocket().catch(() => stop('socket_start_failed')), 3_600_000);
+            return;
+          }
           const delay = code === DisconnectReason.restartRequired ? 1000 : Math.min(60_000, 2000 * 2 ** (reconnectCount - 1));
           reconnectTimer = timers.setTimeout(() => startSocket().catch(() => stop('socket_start_failed')), delay);
         }
