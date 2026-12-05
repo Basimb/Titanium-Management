@@ -357,6 +357,10 @@ try {
     if(C>0){ salByTransfer=Math.max(0,salByTransfer-C);
       for(const side of ['bank','box']){ const O=monthly&&monthly[side]&&monthly[side].OUT; if(!O||!Array.isArray(O[SK])||!(O[SK][LIVE_BASE]>0)) continue; const take=Math.min(C,O[SK][LIVE_BASE]); O[SK][LIVE_BASE]=r3(O[SK][LIVE_BASE]-take); if(!Array.isArray(O[CK])) O[CK]=Array(O[SK].length).fill(0); O[CK][LIVE_BASE]=r3((O[CK][LIVE_BASE]||0)+take); C-=take; if(C<=0.0005) break; } }
   }catch(e){ console.error('salary/comm split skipped — '+String((e&&e.message)||e)); }
+  /* 05/12/2026 باسم: البطاقة اللي ما انحوّلت آخر الشهر الماضي = البطاقة الفعلية هلا ناقص حركة حساب البطاقة بأودو من وقتها (مبيعات − تحويلات البنك).
+     مبيعات آخر يوم بس كانت بتفوّت مبيعات أقدم البنك حوّلها بأول الشهر (6,167 تحويلات مقابل 4,707 مبيعات) — فطلع «فرق تسوية» 1,035 */
+  try{ if(card_open&&card_real&&typeof current['فيزا تحت التحصيل']==='number'){ card_open.amount_lastday=card_open.amount;
+    card_open.amount=r3(Math.max(0,(card_real.amount||0)-(current['فيزا تحت التحصيل']-(card_open.visa||0)))); } }catch(_){}
   writeOut({ generated_at: nowISO(), source: 'أودو مباشرة',
     live_idx: LIVE_BASE, live_label: `${AR_MONTH[LM-1]} ${LY}`,
     opening: { 'الصندوق':698.6,'البنك العربي':2000.25,'بنك صفوة':0,'فيزا تحت التحصيل':2294.0,'الإجمالي':4992.85 },
