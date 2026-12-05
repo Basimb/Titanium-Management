@@ -284,6 +284,12 @@ try {
     const sdLic = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
       [[['account_id.code','=','110205'],['parent_state','=','posted'],['partner_id','!=',false],['date','>=','2026-01-01'],['name','ilike','مزاول']], ['debit','credit'], ['partner_id']], { lazy:false }]);
     const licOpen={}; for(const g of sdLic){ if(g.partner_id) licOpen[g.partner_id[0]] = (g.credit||0)-(g.debit||0); }
+    /* 05/12/2026 باسم: الإضافي والعلاوات المقيّدة للموظف بالشهر الماضي (مثل إضافي محمد عيد 104.6) بتنزل تحت «إضافي وعلاوات ومكافآت» مش الرواتب */
+    const BON={}; try{ const _bs=PREV_END.slice(0,8)+'01';
+      const sb = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
+        [[['account_id.code','=','110205'],['parent_state','=','posted'],['partner_id','!=',false],['credit','>',0],['date','>=',_bs],['date','<=',PREV_END],['journal_id.type','not in',['bank','cash']],
+          '|','|','|',['name','ilike','إضاف'],['name','ilike','اضاف'],['name','ilike','علاو'],['name','ilike','مكاف']], ['credit'], ['partner_id']], { lazy:false }]);
+      for(const g of (sb||[])){ if(g.partner_id) BON[g.partner_id[0]]=(g.credit||0); } }catch(_){}
     // 05/12/2026 باسم: عمولة الموظف بالتدفق = مفضلة + فيفو الشهر الماضي من صفحة المسير (أرشيف الإقفال) — شادي ما إله عمولة
     const _mz=s=>String(s||'').toLowerCase().replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/^د\.\s*/,'').trim();
     const _mt=s=>_mz(s).split(/\s+/).map(w=>w.replace(/^ال(?=..)/,'')).filter(Boolean);
@@ -299,7 +305,7 @@ try {
       const cp = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
         [[['account_id.code','=','110205'],['parent_state','=','posted'],['debit','>',0],['date','>=',_ls],['journal_id.type','in',['bank','cash']],['name','ilike','عمول']], ['debit'], ['partner_id']], { lazy:false }]);
       const CPD={}; for(const g of (cp||[])){ if(g.partner_id) CPD[g.partner_id[0]]=(g.debit||0); }
-      for(const g of (sp||[])){ if(!g.partner_id) continue; const nm=pname(g.partner_id); const mc=masirComm(nm)||0; const c=Math.min(g.debit||0, Math.max(0, mc-(CPD[g.partner_id[0]]||0))); if(c>0.0005) PAIDC[g.partner_id[0]]={nm, c:r3(c)}; }
+      for(const g of (sp||[])){ if(!g.partner_id) continue; const nm=pname(g.partner_id); const mc=masirComm(nm)||0; const c=Math.min(g.debit||0, Math.max(0, mc-(CPD[g.partner_id[0]]||0))); const b=Math.min(Math.max(0,(g.debit||0)-c), BON[g.partner_id[0]]||0); if(c>0.0005||b>0.0005) PAIDC[g.partner_id[0]]={nm, c:r3(c), b:r3(b)}; }
       for(const pid in CPD){ if(!PAIDC[pid]) PAIDC[pid]={nm:'', c:0, labelled:CPD[pid]}; else PAIDC[pid].labelled=CPD[pid]; }
       /* 05/12/2026 باسم: فحص القيد — كل شيك راتب انصرف لازم يكون فيه سطر «عمولة» = مفضلة+فيفو حسب المسير */
       const EC=[]; for(const g of (sp||[])){ if(!g.partner_id) continue; const pid=g.partner_id[0]; const nm=pname(g.partner_id); const lab=r3(CPD[pid]||0); const exp=r3(Math.min(masirComm(nm)||0, (g.debit||0)+lab));
@@ -311,7 +317,8 @@ try {
       const _mcv=masirComm(pname(g.partner_id));
       const comm=Math.min(due, Math.max(0, (_mcv!=null?_mcv:(comOpen[g.partner_id[0]]||0)) - (PAIDC[g.partner_id[0]]?(PAIDC[g.partner_id[0]].c+(PAIDC[g.partner_id[0]].labelled||0)):0)));
       const lic=Math.min(due-comm, Math.max(0, licOpen[g.partner_id[0]]||0));
-      staff_due.push({ partner:pname(g.partner_id), due:r3(due), comm:r3(comm), lic:r3(lic), sal:r3(due-comm-lic) }); }
+      const bon=Math.min(due-comm-lic, Math.max(0, (BON[g.partner_id[0]]||0)-((PAIDC[g.partner_id[0]]&&PAIDC[g.partner_id[0]].b)||0)));
+      staff_due.push({ partner:pname(g.partner_id), due:r3(due), comm:r3(comm), lic:r3(lic), bon:r3(bon), sal:r3(due-comm-lic-bon) }); }
     staff_due.sort((a,b)=>b.due-a.due);
   }catch(_){ staff_due=null; }
   let accrued=[]; try{ const ac = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
@@ -357,6 +364,15 @@ try {
     if(C>0){ salByTransfer=Math.max(0,salByTransfer-C);
       for(const side of ['bank','box']){ const O=monthly&&monthly[side]&&monthly[side].OUT; if(!O||!Array.isArray(O[SK])||!(O[SK][LIVE_BASE]>0)) continue; const take=Math.min(C,O[SK][LIVE_BASE]); O[SK][LIVE_BASE]=r3(O[SK][LIVE_BASE]-take); if(!Array.isArray(O[CK])) O[CK]=Array(O[SK].length).fill(0); O[CK][LIVE_BASE]=r3((O[CK][LIVE_BASE]||0)+take); C-=take; if(C<=0.0005) break; } }
   }catch(e){ console.error('salary/comm split skipped — '+String((e&&e.message)||e)); }
+  /* 05/12/2026 باسم: شيك راتب انصرف وفيه إضافي الشهر الماضي — الإضافي بينتقل من الرواتب لـ«إضافي وعلاوات ومكافآت» باسم الموظف */
+  try{ const P=globalThis.__PAIDC||{}; const SK='الرواتب والأجور', BK='إضافي وعلاوات ومكافآت'; let C=0; const ac=col25(0,'actual');
+    if(!Array.isArray(details[BK])) details[BK]=[];
+    for(const pid in P){ const {nm,b}=P[pid]; if(!(b>0)) continue; C+=b;
+      const sr=(details[SK]||[]).find(x=>x[0]===nm); if(sr){ sr[1][ac]=r3(Math.max(0,(sr[1][ac]||0)-b)); }
+      let br=details[BK].find(x=>x[0]===nm); if(!br){ br=[nm,Array(NC).fill(0)]; details[BK].push(br); } br[1][ac]=r3((br[1][ac]||0)+b); }
+    if(C>0){ salByTransfer=Math.max(0,salByTransfer-C);
+      for(const side of ['bank','box']){ const O=monthly&&monthly[side]&&monthly[side].OUT; if(!O||!Array.isArray(O[SK])||!(O[SK][LIVE_BASE]>0)) continue; const take=Math.min(C,O[SK][LIVE_BASE]); O[SK][LIVE_BASE]=r3(O[SK][LIVE_BASE]-take); if(!Array.isArray(O[BK])) O[BK]=Array(O[SK].length).fill(0); O[BK][LIVE_BASE]=r3((O[BK][LIVE_BASE]||0)+take); C-=take; if(C<=0.0005) break; } }
+  }catch(e){ console.error('salary/bonus split skipped — '+String((e&&e.message)||e)); }
   /* 05/12/2026 باسم: البطاقة اللي ما انحوّلت آخر الشهر الماضي = البطاقة الفعلية هلا ناقص حركة حساب البطاقة بأودو من وقتها (مبيعات − تحويلات البنك).
      مبيعات آخر يوم بس كانت بتفوّت مبيعات أقدم البنك حوّلها بأول الشهر (6,167 تحويلات مقابل 4,707 مبيعات) — فطلع «فرق تسوية» 1,035 */
   try{ if(card_open&&card_real&&typeof current['فيزا تحت التحصيل']==='number'){ card_open.amount_lastday=card_open.amount;
@@ -369,7 +385,10 @@ try {
     closing_oct: real_open_live,
     live_income: { 'مبيعات كاش': r3(cashSales), 'تحصيل فيزا': r3(cardSales), 'تحصيل تأمين': r3(insurIn), 'متحصلات أخرى وتسويات': r3(othIn), 'موردون أدوية (كاش)': r3(supCashDrug), 'أخرى (كاش)': r3(cashOther), 'الرواتب والأجور': r3(salByTransfer), 'مصاريف بنكية': r3(bankOther), 'تسويات حساب الفيزا': r3(visaAdj) },
     monthly,
-    details, cheque_issues, accrued, staff_due, card_real, card_open, chq_notes, entry_checks: globalThis.__ENTRYCHK||[],
+    details, cheque_issues, accrued, staff_due, card_real, card_open, chq_notes, entry_checks: globalThis.__ENTRYCHK||[], sal_plan: (()=>{ /* 05/12/2026 باسم: الرواتب المتوقعة من المسير الجديد = الأساسي ناقص ضمان الموظف 7.5% — أيمن 600 افتراضي */
+      try{ const M=JSON.parse(fs.readFileSync('/home/titani24/qa_data/idara_private/hr/masir.json','utf8'));
+        return (M.employees||[]).filter(e=>e.active!==false).map(e=>{ const b=+e.basic||0; if(/[أا]يمن/.test(String(e.name))&&b<=0) return {name:String(e.name), net:600}; /* نفس صافي صفحة المسير: الأساسي − ضمان الموظف (7.5%، أو 21.75% إذا الضمان كامل عليه) − التأمين الصحي */ const sb=+e.soc_base||0; const ded=e.soc_self_full?r3(sb*0.2175):r3(sb*0.075); return {name:String(e.name), net:r3(Math.max(0,b-ded-(+e.health||0)))}; }).filter(x=>x.net>0);
+      }catch(_){ return null; } })(),
     errors: [], note: 'يُحدَّث آليًا كل 8 ساعات — الشهر الحالي مقسوم فعلي/باقي' });
   const fdone = Object.values(details).reduce((a,c)=>a+(Array.isArray(c)?c.length:0),0);
   console.log(`cf-build v3 ok — balance=${current['الإجمالي']} | open_live=${real_open_live} | rows=${fdone} | issues=${cheque_issues.length} | live_idx=${LIVE_BASE}`);
