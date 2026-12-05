@@ -242,7 +242,7 @@ try {
   const comDet=[];
   if(cbOutIds.length){ const comRows = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
     [[['account_id.code','in',['110205','610004']],['parent_state','=','posted'],['debit','>',0],['move_id','in',cbOutIds],'|',['account_id.code','=','610004'],['name','ilike','\u0639\u0645\u0648\u0644']], ['debit'], ['partner_id']], { lazy:false }]);
-    for(const g of comRows){ const amt=g.debit||0; if(amt<0.001) continue; const a=Array(NC).fill(0); a[col25(0,'actual')]=r3(amt); comDet.push([pname(g.partner_id)||'\u063a\u064a\u0631 \u0645\u062d\u062f\u062f',a]); } }
+    for(const g of comRows){ const amt=g.debit||0; if(amt<0.001) continue; if(/خالد لطفي/.test(pname(g.partner_id)||'')) continue; /* 05/12/2026 باسم: عمولته إضافي مش عمولة بيع */ const a=Array(NC).fill(0); a[col25(0,'actual')]=r3(amt); comDet.push([pname(g.partner_id)||'\u063a\u064a\u0631 \u0645\u062d\u062f\u062f',a]); } }
   const comAcc = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
     [[['account_id.code','=','110205'],['parent_state','=','posted'],['credit','>',0],['date','>=',PREV_END.slice(0,8)+'01'],['date','<=',PREV_END],['move_id.line_ids.account_id.code','=','610004']], ['credit'], ['partner_id']], { lazy:false }]);
   for(const g of comAcc){ const nm=pname(g.partner_id)||'\u063a\u064a\u0631 \u0645\u062d\u062f\u062f'; const acc=g.credit||0; if(acc<0.001) continue;
@@ -291,9 +291,25 @@ try {
       const seen={}; for(const en in (A.rows||{})){ const x=A.rows[en]; const nm=String(x.name||x.ar||en); const fe=(x.fefo&&x.fefo.bonus!=null)?+x.fefo.bonus:(F[en]?+F[en].bonus||0:0); _MC.push({t:_mt(nm),e:_mt(en),v:(+x.commission||0)+fe}); seen[en]=1; }
       for(const en in F){ if(seen[en]) continue; _MC.push({t:_mt(F[en].ar||en),v:+F[en].bonus||0}); } }catch(_){}
     const masirComm=nm=>{ if(/شادي/.test(nm)) return 0; if(!_MC.length) return null; const T=_mt(nm); let best=null; for(const m of _MC){ if((m.t.length&&m.t.every(w=>T.includes(w)))||(m.e&&m.e.length&&m.e.every(w=>T.includes(w)))||(T.length>=2&&m.e&&T.every(w=>m.e.includes(w)))){ best=(best||0)+m.v; break; } } return best==null?0:best; };
+    // 05/12/2026 باسم: شيك راتب الشهر الماضي اللي انصرف هالشهر بينقسم حسب المسير — عمولته (مفضلة+فيفو) بتنزل تحت العمولات مش الرواتب
+    const PAIDC={}; try{ const _pm=+PREV_END.slice(5,7); const _d=new Date(PREV_END+'T00:00:00Z'); _d.setUTCDate(_d.getUTCDate()+1); const _ls=_d.toISOString().slice(0,10);
+      const sp = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
+        [[['account_id.code','=','110205'],['parent_state','=','posted'],['debit','>',0],['date','>=',_ls],['journal_id.type','in',['bank','cash']],['name','ilike','راتب شهر '+_pm]], ['debit'], ['partner_id']], { lazy:false }]);
+      /* العمولة اللي انقيدت أصلاً بسطر «عمولة» (القيد الصحيح) بتنحسب لحالها — ما بتنخصم مرتين */
+      const cp = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
+        [[['account_id.code','=','110205'],['parent_state','=','posted'],['debit','>',0],['date','>=',_ls],['journal_id.type','in',['bank','cash']],['name','ilike','عمول']], ['debit'], ['partner_id']], { lazy:false }]);
+      const CPD={}; for(const g of (cp||[])){ if(g.partner_id) CPD[g.partner_id[0]]=(g.debit||0); }
+      for(const g of (sp||[])){ if(!g.partner_id) continue; const nm=pname(g.partner_id); const mc=masirComm(nm)||0; const c=Math.min(g.debit||0, Math.max(0, mc-(CPD[g.partner_id[0]]||0))); if(c>0.0005) PAIDC[g.partner_id[0]]={nm, c:r3(c)}; }
+      for(const pid in CPD){ if(!PAIDC[pid]) PAIDC[pid]={nm:'', c:0, labelled:CPD[pid]}; else PAIDC[pid].labelled=CPD[pid]; }
+      /* 05/12/2026 باسم: فحص القيد — كل شيك راتب انصرف لازم يكون فيه سطر «عمولة» = مفضلة+فيفو حسب المسير */
+      const EC=[]; for(const g of (sp||[])){ if(!g.partner_id) continue; const pid=g.partner_id[0]; const nm=pname(g.partner_id); const lab=r3(CPD[pid]||0); const exp=r3(Math.min(masirComm(nm)||0, (g.debit||0)+lab));
+        EC.push({partner:nm, month:_pm, paid:r3((g.debit||0)+lab), expected:exp, booked:lab, ok:Math.abs(exp-lab)<0.01}); }
+      globalThis.__ENTRYCHK=EC;
+    }catch(_){}
+    globalThis.__PAIDC=PAIDC;
     for(const g of sdAll){ if(!g.partner_id) continue; const due=-(g.balance||0); if(due<0.001) continue;
       const _mcv=masirComm(pname(g.partner_id));
-      const comm=Math.min(due, Math.max(0, _mcv!=null?_mcv:(comOpen[g.partner_id[0]]||0)));
+      const comm=Math.min(due, Math.max(0, (_mcv!=null?_mcv:(comOpen[g.partner_id[0]]||0)) - (PAIDC[g.partner_id[0]]?(PAIDC[g.partner_id[0]].c+(PAIDC[g.partner_id[0]].labelled||0)):0)));
       const lic=Math.min(due-comm, Math.max(0, licOpen[g.partner_id[0]]||0));
       staff_due.push({ partner:pname(g.partner_id), due:r3(due), comm:r3(comm), lic:r3(lic), sal:r3(due-comm-lic) }); }
     staff_due.sort((a,b)=>b.due-a.due);
@@ -317,8 +333,30 @@ try {
     for(const [lbl,re] of [['براءة يوسف ادم جبران',/براء|baraa/i],['لينا عزام محمد يوسف الداودي',/لينا|الداودي/],['عماد توفيق عبد الفتاح عطيه',/عماد/]]){ const n=names.find(x=>re.test(x)); if(n) used.add(n); rows.push([lbl, n?fill(n):Array(NC).fill(0)]); }
     for(const n of names){ if(used.has(n)) continue; const a=fill(n); if(a.some(v=>Math.abs(v)>0.0005)) rows.push([n,a]); }
     details['رسوم مزاولة المهنة']=rows; }
+  /* 05/12/2026 باسم: لمين انصرفت العمولات — الشهور الفعلية من 11 وطالع تنزل باسم كل موظف تحت بند العمولات */
+  try{ const _K='عمولات بيع للعاملين'; if(monthly&&monthly.br&&monthly.br[_K]&&Array.isArray(details[_K])){ for(const lb in monthly.br[_K]){ (monthly.br[_K][lb]||[]).forEach((v,mi)=>{ if(!v||mi<10||mi>=LIVE_BASE) return; let row=details[_K].find(x=>x[0]===lb); if(!row){ row=[lb,Array(NC).fill(0)]; details[_K].push(row); } row[1][col25(mi)]=r3((row[1][col25(mi)]||0)+v); }); } } }catch(_){}
+  /* 05/12/2026 باسم: قائمة منسدلة لبند «إضافي وعلاوات ومكافآت» — لمين انصرف (من 11/2026 وطالع)، ومنها عمولة خالد لطفي */
+  try{ const _B='إضافي وعلاوات ومكافآت';
+    const br = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
+      [[['account_id.code','=','110205'],['parent_state','=','posted'],['debit','>',0],['date','>=','2026-11-01'],['journal_id.type','in',['bank','cash']],
+        '|','|','|','|',['name','ilike','علاو'],['name','ilike','مكاف'],['name','ilike','اضاف'],['name','ilike','إضاف'],'&',['partner_id.name','ilike','خالد لطفي'],['name','ilike','عمول']],
+       ['debit'], ['partner_id','date:month']], { lazy:false }]);
+    const rows=[]; for(const g of (br||[])){ const b24=monthBase(g['date:month']); if(b24<10||b24>LIVE_BASE) continue; const nm=pname(g.partner_id)||'غير محدد';
+      let row=rows.find(x=>x[0]===nm); if(!row){ row=[nm,Array(NC).fill(0)]; rows.push(row); }
+      const c=(b24===LIVE_BASE)?col25(0,'actual'):col25(b24); row[1][c]=r3((row[1][c]||0)+(g.debit||0)); }
+    if(rows.length) details[_B]=rows;
+  }catch(e){ console.error('bonus det skipped — '+String((e&&e.message)||e)); }
   if(monthly&&monthly.br){ const mk=details['رسوم مزاولة المهنة']?['رسوم مزاولة المهنة']:[]; for(const cat in monthly.br){ if(cat==='الرواتب والأجور'||cat==='أخرى نقدية'||details[cat]) continue; const rows=[]; for(const lb in monthly.br[cat]){ const a=Array(NC).fill(0); (monthly.br[cat][lb]||[]).forEach((v,mi)=>{ if(!v||mi<10||mi>LIVE_BASE) return; a[mi===LIVE_BASE?col25(mi,'actual'):col25(mi)]=r3(v); }); if(a.some(v=>Math.abs(v)>0.0005)) rows.push([lb,a]); } if(rows.length){ details[cat]=rows; mk.push(cat); } } details.__merge={cats:mk,from:10}; }
   if(monthly&&monthly.det&&Object.keys(monthly.det).length){ const sd=[]; for(const nm in monthly.det){ const a=Array(NC).fill(0); a[col25(0,'actual')]=r3(monthly.det[nm]); sd.push([nm,a]); } sd.sort((x,y)=>y[1].reduce((s,v)=>s+v,0)-x[1].reduce((s,v)=>s+v,0)); if(sd.length) details['الرواتب والأجور']=sd; }
+  /* 05/12/2026 باسم: شيك راتب الشهر الماضي اللي انصرف هالشهر — عمولته (حسب المسير) بتنتقل من الرواتب للعمولات باسم الموظف */
+  try{ const P=globalThis.__PAIDC||{}; const SK='الرواتب والأجور', CK='عمولات بيع للعاملين'; let C=0; const ac=col25(0,'actual');
+    if(!Array.isArray(details[CK])) details[CK]=[];
+    for(const pid in P){ const {nm,c}=P[pid]; if(!(c>0)) continue; C+=c;
+      const sr=(details[SK]||[]).find(x=>x[0]===nm); if(sr){ sr[1][ac]=r3(Math.max(0,(sr[1][ac]||0)-c)); }
+      let cr=details[CK].find(x=>x[0]===nm); if(!cr){ cr=[nm,Array(NC).fill(0)]; details[CK].push(cr); } cr[1][ac]=r3((cr[1][ac]||0)+c); }
+    if(C>0){ salByTransfer=Math.max(0,salByTransfer-C);
+      for(const side of ['bank','box']){ const O=monthly&&monthly[side]&&monthly[side].OUT; if(!O||!Array.isArray(O[SK])||!(O[SK][LIVE_BASE]>0)) continue; const take=Math.min(C,O[SK][LIVE_BASE]); O[SK][LIVE_BASE]=r3(O[SK][LIVE_BASE]-take); if(!Array.isArray(O[CK])) O[CK]=Array(O[SK].length).fill(0); O[CK][LIVE_BASE]=r3((O[CK][LIVE_BASE]||0)+take); C-=take; if(C<=0.0005) break; } }
+  }catch(e){ console.error('salary/comm split skipped — '+String((e&&e.message)||e)); }
   writeOut({ generated_at: nowISO(), source: 'أودو مباشرة',
     live_idx: LIVE_BASE, live_label: `${AR_MONTH[LM-1]} ${LY}`,
     opening: { 'الصندوق':698.6,'البنك العربي':2000.25,'بنك صفوة':0,'فيزا تحت التحصيل':2294.0,'الإجمالي':4992.85 },
@@ -327,7 +365,7 @@ try {
     closing_oct: real_open_live,
     live_income: { 'مبيعات كاش': r3(cashSales), 'تحصيل فيزا': r3(cardSales), 'تحصيل تأمين': r3(insurIn), 'متحصلات أخرى وتسويات': r3(othIn), 'موردون أدوية (كاش)': r3(supCashDrug), 'أخرى (كاش)': r3(cashOther), 'الرواتب والأجور': r3(salByTransfer), 'مصاريف بنكية': r3(bankOther), 'تسويات حساب الفيزا': r3(visaAdj) },
     monthly,
-    details, cheque_issues, accrued, staff_due, card_real, card_open, chq_notes,
+    details, cheque_issues, accrued, staff_due, card_real, card_open, chq_notes, entry_checks: globalThis.__ENTRYCHK||[],
     errors: [], note: 'يُحدَّث آليًا كل 8 ساعات — الشهر الحالي مقسوم فعلي/باقي' });
   const fdone = Object.values(details).reduce((a,c)=>a+(Array.isArray(c)?c.length:0),0);
   console.log(`cf-build v3 ok — balance=${current['الإجمالي']} | open_live=${real_open_live} | rows=${fdone} | issues=${cheque_issues.length} | live_idx=${LIVE_BASE}`);
