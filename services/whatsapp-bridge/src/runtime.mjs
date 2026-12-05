@@ -358,8 +358,9 @@ export function createBridgeRuntime({ config, store, auth, makeWASocket, waVersi
           const code = update.lastDisconnect?.error?.output?.statusCode;
           const safeStatus = Number.isSafeInteger(code) ? code : 'unknown';
           output.info(`Titanium bridge connection closed: status=${safeStatus}; registered=${auth.state.creds.registered === true}.`);
+          // باسم 02/12/2026: badSession (500) طلع مؤقت مرتين وانحل بإعادة التشغيل — بيدخل بمسار إعادة المحاولة (وكل ساعة) بدل ما يوقف
           if ([DisconnectReason.loggedOut, DisconnectReason.forbidden, DisconnectReason.connectionReplaced,
-            DisconnectReason.badSession, DisconnectReason.multideviceMismatch].includes(code)) {
+            DisconnectReason.multideviceMismatch].includes(code)) {
             stop('session_requires_owner_attention'); return;
           }
           if (restarting) return;

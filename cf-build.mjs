@@ -194,11 +194,17 @@ try {
       const dg=s=>String(s||'').replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
       const serial=(ref,memo)=>{let m=dg(ref).match(/[0-9]+/);if(m)return +m[0];const t=dg(memo).replace(/بدل[ ]*شيك[ ]*(رقم)?[ ]*[0-9]+/g,' ');m=t.match(/شيك[ ]*(رقم)?[ ]*([0-9]+)/);return m?+m[2]:0;};
       const have=new Set(); for(const c of allc){const bk=bankOf(c.journal_id);const s=serial(c.reference,c.memo);if(bk&&s)have.add(bk+':'+s);}
+      // 05/12/2026 باسم: شيك انصرف بالبنك وانرحّل يدوي من الكشف (رقمه بالبيان «شيك NNNN») — الملاحظة بتتشال عشان ما ينحسب مرتين
+      try{ const bl = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','search_read',
+        [[['account_id.code','in',['110102','110103']],['parent_state','=','posted'],['credit','>',0],['date','>=','2026-11-01'],['name','ilike','شيك']], ['name','account_id']], { limit: 5000 }]);
+        for(const x of bl){ const bk=/110103|صفو/.test(pname(x.account_id))?'safwa':'arab'; const re=/شيك\s*0*(\d{3,7})(?!\d)/g; let mm; while((mm=re.exec(dg(x.name)))) have.add(bk+':'+(+mm[1])); }
+      }catch(_){}
       for(const k of nkeys){const o=offs[k];const p=k.split(':');const b=books[p[0]];if(!b)continue;const n=+p[1];
         if(have.has(b.bank+':'+n))continue;
         const amt=+o.amt||0;const due=String(o.due||'');if(amt<0.001||due<'2026-11-01')continue;
         const b24=dueBase(due);let col;if(b24<=LIVE_BASE)col=col25(0,'remain');else if(b24<=23)col=col25(b24,'future');else continue;
-        ensure('أخرى (شيكات)',String(o.txt||'شيك')+' — شيك '+n).arr[col]+=amt;
+        /* 05/12/2026 باسم: شيك الراتب ما بينزل تحت «أخرى (شيكات)» — مبلغه ظاهر بسطر الموظف نفسه (راتب/عمولة) من ذمته */
+        if(o.kind!=='sal') ensure('أخرى (شيكات)',String(o.txt||'شيك')+' — شيك '+n).arr[col]+=amt;
         chq_notes.push({n,bank:b.bank,book:String(b.no),txt:String(o.txt||''),kind:o.kind==='sal'?'sal':'oth',emp:String(o.emp||''),amt:r3(amt),due});
       }
     }
@@ -251,12 +257,23 @@ try {
   // 19/11/2026 باسم: البطاقة الفعلية غير المودعة = مبيعات بطاقات الورديات اللي سكّرت بعد آخر قيد تحصيل بنكي على حساب الفيزا (110104)
   let card_real=null; try{
     const lb = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','search_read',
-      [[['account_id.code','=','110104'],['parent_state','=','posted'],['credit','>',0],['move_id.name','=like','BNK01/%']], ['id','date']], { order:'date desc, id desc', limit:1 }]);
+      [[['account_id.code','=','110104'],['parent_state','=','posted'],['credit','>',0],['move_id.name','=like','BNK01/%'],'|',['name','ilike','Visa Payment'],['name','ilike','NI Payment']] /* 05/12/2026 باسم: آخر تحصيل فيزا حقيقي — حوالات الكليك (NTWK) مش تسوية بطاقات وكانت تصفّر البطاقة */, ['id','date']], { order:'date desc, id desc', limit:1 }]);
     const lastId = lb.length ? lb[0].id : 0;
     const cs = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
       [[['account_id.code','=','110104'],['parent_state','=','posted'],['debit','>',0],['date','>=',(lb.length?lb[0].date:'2026-01-01')] /* 30/11/2026 باسم: بالتاريخ مش بالرقم — ترحيل كشف البنك متأخر كان يصفّر البطاقة */,'|',['move_id.name','=like','PBNK1/%'],['journal_id.type','=','cash']] /* 27/11 باسم: تصحيحات «كاش ⇄ فيزا» (قيود الصندوق على 110104) مبيعات بطاقة حقيقية */, ['debit'], []], { lazy:false }]);
     card_real = { amount: r3((cs[0]&&cs[0].debit)||0), n: (cs[0]&&cs[0].__count)||0, last_bank_date: lb.length?lb[0].date:null };
   }catch(_){ card_real=null; }
+  // 05/12/2026 باسم: رصيد أول الشهر بيتحسب على وضع آخر يوم بالشهر الماضي (مش وضع اليوم) — البطاقة غير المودعة كما كانت بنهاية الشهر
+  let card_open=null; try{
+    const lo = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','search_read',
+      [[['account_id.code','=','110104'],['parent_state','=','posted'],['credit','>',0],['move_id.name','=like','BNK01/%'],['date','<=',PREV_END],'|',['name','ilike','Visa Payment'],['name','ilike','NI Payment']], ['date']], { order:'date desc, id desc', limit:1 }]);
+    const d0 = lo.length ? lo[0].date : '2026-01-01';
+    const co = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
+      [[['account_id.code','=','110104'],['parent_state','=','posted'],['debit','>',0],['date','>=',d0],['date','<=',PREV_END],'|',['move_id.name','=like','PBNK1/%'],['journal_id.type','=','cash']], ['debit'], []], { lazy:false }]);
+    const vb = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
+      [[['account_id.code','=','110104'],['parent_state','=','posted'],['date','<=',PREV_END]], ['balance'], []], { lazy:false }]);
+    card_open = { amount: r3((co[0]&&co[0].debit)||0), visa: r3((vb[0]&&vb[0].balance)||0), last_bank_date: d0, at: PREV_END };
+  }catch(_){ card_open=null; }
   let staff_due=[]; try{
     const sdAll = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
       [[['account_id.code','=','110205'],['parent_state','=','posted'],['partner_id','!=',false]], ['balance'], ['partner_id']], { lazy:false }]);
@@ -267,8 +284,16 @@ try {
     const sdLic = await rpc('object','execute_kw',[DB, uid, KEY, 'account.move.line','read_group',
       [[['account_id.code','=','110205'],['parent_state','=','posted'],['partner_id','!=',false],['date','>=','2026-01-01'],['name','ilike','مزاول']], ['debit','credit'], ['partner_id']], { lazy:false }]);
     const licOpen={}; for(const g of sdLic){ if(g.partner_id) licOpen[g.partner_id[0]] = (g.credit||0)-(g.debit||0); }
+    // 05/12/2026 باسم: عمولة الموظف بالتدفق = مفضلة + فيفو الشهر الماضي من صفحة المسير (أرشيف الإقفال) — شادي ما إله عمولة
+    const _mz=s=>String(s||'').toLowerCase().replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/^د\.\s*/,'').trim();
+    const _mt=s=>_mz(s).split(/\s+/).map(w=>w.replace(/^ال(?=..)/,'')).filter(Boolean);
+    const _MC=[]; try{ const pm=PREV_END.slice(0,7); const A=JSON.parse(fs.readFileSync('/home/titani24/qa_data/idara_targets_archive/'+pm+'.json','utf8')); let F={}; try{ F=JSON.parse(fs.readFileSync('/home/titani24/qa_data/idara_targets_archive/fefo-'+pm+'.json','utf8')).rows||{}; }catch(_){}
+      const seen={}; for(const en in (A.rows||{})){ const x=A.rows[en]; const nm=String(x.name||x.ar||en); const fe=(x.fefo&&x.fefo.bonus!=null)?+x.fefo.bonus:(F[en]?+F[en].bonus||0:0); _MC.push({t:_mt(nm),e:_mt(en),v:(+x.commission||0)+fe}); seen[en]=1; }
+      for(const en in F){ if(seen[en]) continue; _MC.push({t:_mt(F[en].ar||en),v:+F[en].bonus||0}); } }catch(_){}
+    const masirComm=nm=>{ if(/شادي/.test(nm)) return 0; if(!_MC.length) return null; const T=_mt(nm); let best=null; for(const m of _MC){ if((m.t.length&&m.t.every(w=>T.includes(w)))||(m.e&&m.e.length&&m.e.every(w=>T.includes(w)))||(T.length>=2&&m.e&&T.every(w=>m.e.includes(w)))){ best=(best||0)+m.v; break; } } return best==null?0:best; };
     for(const g of sdAll){ if(!g.partner_id) continue; const due=-(g.balance||0); if(due<0.001) continue;
-      const comm=Math.min(due, Math.max(0, comOpen[g.partner_id[0]]||0));
+      const _mcv=masirComm(pname(g.partner_id));
+      const comm=Math.min(due, Math.max(0, _mcv!=null?_mcv:(comOpen[g.partner_id[0]]||0)));
       const lic=Math.min(due-comm, Math.max(0, licOpen[g.partner_id[0]]||0));
       staff_due.push({ partner:pname(g.partner_id), due:r3(due), comm:r3(comm), lic:r3(lic), sal:r3(due-comm-lic) }); }
     staff_due.sort((a,b)=>b.due-a.due);
@@ -302,7 +327,7 @@ try {
     closing_oct: real_open_live,
     live_income: { 'مبيعات كاش': r3(cashSales), 'تحصيل فيزا': r3(cardSales), 'تحصيل تأمين': r3(insurIn), 'متحصلات أخرى وتسويات': r3(othIn), 'موردون أدوية (كاش)': r3(supCashDrug), 'أخرى (كاش)': r3(cashOther), 'الرواتب والأجور': r3(salByTransfer), 'مصاريف بنكية': r3(bankOther), 'تسويات حساب الفيزا': r3(visaAdj) },
     monthly,
-    details, cheque_issues, accrued, staff_due, card_real, chq_notes,
+    details, cheque_issues, accrued, staff_due, card_real, card_open, chq_notes,
     errors: [], note: 'يُحدَّث آليًا كل 8 ساعات — الشهر الحالي مقسوم فعلي/باقي' });
   const fdone = Object.values(details).reduce((a,c)=>a+(Array.isArray(c)?c.length:0),0);
   console.log(`cf-build v3 ok — balance=${current['الإجمالي']} | open_live=${real_open_live} | rows=${fdone} | issues=${cheque_issues.length} | live_idx=${LIVE_BASE}`);

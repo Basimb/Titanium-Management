@@ -96,3 +96,15 @@ cf-build v3 ok — balance=46383.953 | open_live=25804.854 | rows=234 | issues=1
 cf-build v3 ok — balance=8535.688 | open_live=8524.165 | rows=189 | issues=227 | live_idx=11
 cf-build v3 ok — balance=9376.632 | open_live=9073.518 | rows=201 | issues=227 | live_idx=11
 cf-build v3 ok — balance=9563.847 | open_live=8873.518 | rows=202 | issues=227 | live_idx=11
+cf-build v3 ok — balance=10458.026 | open_live=8873.518 | rows=202 | issues=227 | live_idx=11
+cf-build v3 ok — balance=11922.177 | open_live=8873.518 | rows=203 | issues=227 | live_idx=11
+/usr/bin/timeout: the monitored command dumped core
+/usr/bin/timeout: the monitored command dumped core
+cf-build v3 ok — balance=13824.971 | open_live=8873.518 | rows=203 | issues=227 | live_idx=11
+cf-build v3 ok — balance=13942.041 | open_live=8873.518 | rows=203 | issues=227 | live_idx=11
+/usr/bin/timeout: the monitored command dumped core
+cf-build v3 ok — balance=16196.666 | open_live=8873.518 | rows=203 | issues=227 | live_idx=11
+/usr/bin/timeout: the monitored command dumped core
+/usr/bin/timeout: the monitored command dumped core
+/usr/bin/timeout: the monitored command dumped core
+/usr/bin/timeout: the monitored command dumped core
